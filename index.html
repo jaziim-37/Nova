@@ -23,17 +23,19 @@
     }
 
     header {
-      padding: 18px;
+      padding: 14px 18px;
       border-bottom: 1px solid #292938;
       display: flex;
       align-items: center;
       gap: 12px;
+      flex-shrink: 0;
     }
 
     .orb {
       width: 42px;
       height: 42px;
       border-radius: 50%;
+      flex-shrink: 0;
       background: linear-gradient(135deg, #9d6bff, #4ddcff);
       box-shadow: 0 0 24px #805cff55;
     }
@@ -49,8 +51,69 @@
       font-size: 12px;
     }
 
+    #status {
+      color: #a78bfa;
+    }
+
+    /* LOGIN */
+
+    #loginScreen {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 380px;
+      padding: 26px;
+      border: 1px solid #303044;
+      border-radius: 20px;
+      background: #191925;
+    }
+
+    .login-card h2 {
+      margin-top: 0;
+      margin-bottom: 8px;
+    }
+
+    .login-card p {
+      color: #a1a1b3;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .login-card input {
+      width: 100%;
+      margin-top: 14px;
+    }
+
+    .login-card button {
+      width: 100%;
+      min-height: 48px;
+      margin-top: 14px;
+    }
+
+    #loginError {
+      color: #ff7777;
+      min-height: 20px;
+      font-size: 13px;
+    }
+
+    /* CHAT */
+
+    #app {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
     #chat {
       flex: 1;
+      min-height: 0;
       overflow-y: auto;
       padding: 20px 14px;
       display: flex;
@@ -84,10 +147,10 @@
       border-top: 1px solid #292938;
       display: flex;
       gap: 8px;
+      flex-shrink: 0;
     }
 
     input {
-      flex: 1;
       min-width: 0;
       padding: 14px;
       border: 1px solid #343448;
@@ -96,6 +159,10 @@
       color: white;
       outline: none;
       font-size: 16px;
+    }
+
+    .composer input {
+      flex: 1;
     }
 
     input:focus {
@@ -113,238 +180,553 @@
       cursor: pointer;
     }
 
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
     button:active {
       opacity: 0.8;
+    }
+
+    #newChatButton,
+    #logoutButton {
+      position: fixed;
+      top: 12px;
+      z-index: 10;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #454558;
+      background: #20202e;
+      font-size: 13px;
+    }
+
+    #newChatButton {
+      right: 88px;
+    }
+
+    #logoutButton {
+      right: 12px;
+      background: #39252c;
+    }
+
+    [hidden] {
+      display: none !important;
     }
   </style>
 </head>
 
 <body>
+
   <header>
     <div class="orb"></div>
     <div>
       <h2>NOVA</h2>
-      <p>Your AI. Your rules. <span id="status">Offline demo</span></p>
+      <p>Your AI. Your rules. <span id="status">Locked</span></p>
     </div>
   </header>
 
-  <main id="chat" aria-live="polite">
-    <div class="message ai">Hey! I'm NOVA. 🧠
+  <!-- LOGIN SCREEN -->
 
-Currently running on pure enthusiasm and zero AI connections.
+  <section id="loginScreen">
+    <form class="login-card" id="loginForm">
+      <h2>Welcome back.</h2>
+      <p>
+        NOVA is private.
+        Authenticate to access your assistant.
+      </p>
 
-Send me a message to test the interface.</div>
-  </main>
+      <input
+        id="passwordInput"
+        type="password"
+        placeholder="Owner password"
+        autocomplete="current-password"
+        required
+      >
 
-  <form class="composer" id="composer">
-    <input
-      id="message"
-      placeholder="Message NOVA..."
-      autocomplete="off"
-      aria-label="Your message"
-      required
-    >
-    <button type="submit">Send</button>
-  </form>
+      <button id="loginButton" type="submit">
+        Unlock NOVA
+      </button>
 
+      <p id="loginError" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- CHAT APPLICATION -->
+
+  <section id="app" hidden>
+
+    <main id="chat" aria-live="polite"></main>
+
+    <form class="composer" id="composer">
+      <input
+        id="message"
+        placeholder="Message NOVA..."
+        autocomplete="off"
+        aria-label="Your message"
+        required
+      >
+
+      <button type="submit">Send</button>
+    </form>
+
+  </section>
+
+  <button id="newChatButton" type="button" hidden>
+    + New
+  </button>
+
+  <button id="logoutButton" type="button" hidden>
+    Logout
+  </button>
 
 <script>
-  const chat = document.getElementById("chat");
-  const form = document.getElementById("composer");
-  const input = document.getElementById("message");
+"use strict";
 
-  const NOVA_BACKEND_URL =
-    "https://nova.jasimsadiqs.workers.dev/";
+// ================================================
+// CONFIGURATION
+// ================================================
 
-  const CHAT_LIST_KEY = "nova_chat_list";
-  const CURRENT_CHAT_KEY = "nova_current_chat";
+const NOVA_BACKEND_URL =
+  "https://nova.jasimsadiqs.workers.dev/";
 
-  let chatId = "";
-  let history = [];
-  let chatList = [];
-  let busy = false;
+const TOKEN_KEY = "nova_owner_session";
+const CHAT_LIST_KEY = "nova_chat_list";
+const CURRENT_CHAT_KEY = "nova_current_chat";
 
-  function makeId() {
-    return "chat_" +
-      Date.now().toString(36) + "_" +
-      Math.random().toString(36).slice(2, 12);
+// ================================================
+// ELEMENTS
+// ================================================
+
+const chat = document.getElementById("chat");
+const app = document.getElementById("app");
+const loginScreen = document.getElementById("loginScreen");
+
+const form = document.getElementById("composer");
+const input = document.getElementById("message");
+
+const loginForm = document.getElementById("loginForm");
+const passwordInput = document.getElementById("passwordInput");
+const loginButton = document.getElementById("loginButton");
+const loginError = document.getElementById("loginError");
+
+const statusText = document.getElementById("status");
+
+const newChatButton =
+  document.getElementById("newChatButton");
+
+const logoutButton =
+  document.getElementById("logoutButton");
+
+// ================================================
+// STATE
+// ================================================
+
+let chatId = "";
+let history = [];
+let chatList = [];
+let busy = false;
+
+// ================================================
+// STORAGE
+// ================================================
+
+function getToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+function saveLocalState() {
+  localStorage.setItem(
+    CHAT_LIST_KEY,
+    JSON.stringify(chatList)
+  );
+
+  localStorage.setItem(
+    CURRENT_CHAT_KEY,
+    chatId
+  );
+}
+
+function loadLocalState() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(CHAT_LIST_KEY) || "[]"
+    );
+
+    chatList = Array.isArray(saved) ? saved : [];
+  } catch {
+    chatList = [];
+  }
+}
+
+// ================================================
+// UI
+// ================================================
+
+function showLogin(error = "") {
+  app.hidden = true;
+  loginScreen.hidden = false;
+
+  newChatButton.hidden = true;
+  logoutButton.hidden = true;
+
+  statusText.textContent = "Locked";
+  loginError.textContent = error;
+
+  passwordInput.value = "";
+}
+
+function showApp() {
+  loginScreen.hidden = true;
+  app.hidden = false;
+
+  newChatButton.hidden = false;
+  logoutButton.hidden = false;
+
+  statusText.textContent = "Online";
+}
+
+function addMessage(text, type) {
+  const bubble = document.createElement("div");
+
+  bubble.className =
+    "message " + (type === "user" ? "user" : "ai");
+
+  bubble.textContent = String(text);
+
+  chat.appendChild(bubble);
+  chat.scrollTop = chat.scrollHeight;
+
+  return bubble;
+}
+
+function renderHistory() {
+  chat.replaceChildren();
+
+  if (!history.length) {
+    addMessage(
+      "New conversation started. What's up?",
+      "assistant"
+    );
+
+    return;
   }
 
-  function addMessage(text, type) {
-    const bubble = document.createElement("div");
-    bubble.className = "message " + type;
-    bubble.textContent = text;
-    chat.appendChild(bubble);
-    chat.scrollTop = chat.scrollHeight;
-    return bubble;
+  for (const item of history) {
+    addMessage(
+      item.content,
+      item.role === "user" ? "user" : "assistant"
+    );
   }
+}
 
-  function saveLocalState() {
-    localStorage.setItem(CHAT_LIST_KEY, JSON.stringify(chatList));
-    localStorage.setItem(CURRENT_CHAT_KEY, chatId);
-  }
+// ================================================
+// BACKEND REQUEST
+// ================================================
 
-  async function backend(payload) {
-    const response = await fetch(NOVA_BACKEND_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
+async function backend(payload, authenticated = true) {
+  const headers = {
+    "Content-Type": "application/json"
+  };
 
-    const data = await response.json();
+  if (authenticated) {
+    const token = getToken();
 
-    if (!response.ok) {
-      throw new Error(data.error || "NOVA request failed.");
+    if (!token) {
+      throw new Error("Please log in to NOVA.");
     }
 
-    return data;
+    headers.Authorization = "Bearer " + token;
   }
 
-  function renderHistory() {
-    chat.replaceChildren();
-
-    if (!history.length) {
-      addMessage("New conversation started. What's up?", "assistant");
-      return;
-    }
-
-    for (const item of history) {
-      addMessage(
-        item.content,
-        item.role === "user" ? "user" : "assistant"
-      );
-    }
-  }
-
-  async function openChat(id) {
-    chatId = id;
-    history = [];
-    saveLocalState();
-    chat.replaceChildren();
-    addMessage("Loading conversation...", "assistant");
-
-    try {
-      const data = await backend({
-        action: "load",
-        chatId
-      });
-
-      history = Array.isArray(data.history) ? data.history : [];
-      renderHistory();
-    } catch (error) {
-      chat.replaceChildren();
-      addMessage("Could not load chat: " + error.message, "assistant");
-    }
-  }
-
-  async function newChat() {
-    if (busy) return;
-
-    chatId = makeId();
-    history = [];
-
-    chatList.unshift({
-      id: chatId,
-      title: "New Chat",
-      createdAt: Date.now()
-    });
-
-    saveLocalState();
-    renderHistory();
-  }
-
-  form.addEventListener("submit", async function (event) {
-    event.preventDefault();
-
-    if (busy) return;
-
-    const message = input.value.trim();
-    if (!message) return;
-
-    if (!chatId) {
-      await newChat();
-    }
-
-    busy = true;
-    const sendButton = form.querySelector('button[type="submit"]');
-    if (sendButton) sendButton.disabled = true;
-
-    addMessage(message, "user");
-    input.value = "";
-
-    const loading = addMessage("NOVA is thinking...", "assistant");
-
-    try {
-      const data = await backend({
-        action: "send",
-        chatId,
-        message
-      });
-
-      loading.textContent = data.reply || "Empty reply received.";
-
-      history.push(
-        { role: "user", content: message },
-        { role: "assistant", content: data.reply }
-      );
-
-      // Keep the browser copy aligned with the backend's last 100 messages.
-      history = history.slice(-100);
-
-      const current = chatList.find(item => item.id === chatId);
-      if (current && current.title === "New Chat") {
-        current.title = message.slice(0, 40);
-      }
-
-      saveLocalState();
-
-    } catch (error) {
-      loading.textContent = "Error: " + error.message;
-    } finally {
-      busy = false;
-      if (sendButton) sendButton.disabled = false;
-      input.focus();
-    }
+  const response = await fetch(NOVA_BACKEND_URL, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload)
   });
 
-  const newChatButton = document.createElement("button");
-  newChatButton.textContent = "＋ New Chat";
-  newChatButton.type = "button";
-  newChatButton.style.cssText =
-    "position:fixed;top:12px;right:12px;z-index:9999;" +
-    "padding:10px 14px;border-radius:10px;" +
-    "border:1px solid #555;background:#202124;" +
-    "color:white;font-size:14px;";
+  let data;
 
-  newChatButton.addEventListener("click", newChat);
-  document.body.appendChild(newChatButton);
-
-  async function startNOVA() {
-    try {
-      chatList = JSON.parse(
-        localStorage.getItem(CHAT_LIST_KEY) || "[]"
-      );
-
-      if (!Array.isArray(chatList)) chatList = [];
-    } catch {
-      chatList = [];
-    }
-
-    const previousId = localStorage.getItem(CURRENT_CHAT_KEY);
-
-    if (
-      previousId &&
-      chatList.some(item => item.id === previousId)
-    ) {
-      await openChat(previousId);
-    } else {
-      await newChat();
-    }
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("Invalid response from NOVA server.");
   }
 
-  startNOVA();
-</script>
+  if (response.status === 401 && authenticated) {
+    localStorage.removeItem(TOKEN_KEY);
 
+    showLogin(
+      "Your session expired. Please log in again."
+    );
+
+    throw new Error("Session expired.");
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      data.error || "NOVA request failed."
+    );
+  }
+
+  return data;
+}
+
+// ================================================
+// LOGIN
+// ================================================
+
+async function loginNOVA(password) {
+  return await backend(
+    {
+      action: "login",
+      password
+    },
+    false
+  );
+}
+
+loginForm.addEventListener("submit", async event => {
+  event.preventDefault();
+
+  if (loginButton.disabled) return;
+
+  const password = passwordInput.value;
+
+  if (!password) return;
+
+  loginButton.disabled = true;
+  loginButton.textContent = "Authenticating...";
+  loginError.textContent = "";
+
+  try {
+    const data = await loginNOVA(password);
+
+    if (!data.token) {
+      throw new Error("No session token received.");
+    }
+
+    localStorage.setItem(TOKEN_KEY, data.token);
+
+    passwordInput.value = "";
+
+    showApp();
+
+    await startNOVA();
+
+  } catch (error) {
+    loginError.textContent = error.message;
+  } finally {
+    loginButton.disabled = false;
+    loginButton.textContent = "Unlock NOVA";
+  }
+});
+
+// ================================================
+// CHAT IDs
+// ================================================
+
+function makeId() {
+  return "chat_" +
+    Date.now().toString(36) + "_" +
+    Math.random().toString(36).slice(2, 12);
+}
+
+// ================================================
+// CHAT LOADING
+// ================================================
+
+async function openChat(id) {
+  chatId = id;
+  history = [];
+
+  saveLocalState();
+
+  chat.replaceChildren();
+  addMessage("Loading conversation...", "assistant");
+
+  try {
+    const data = await backend({
+      action: "load",
+      chatId
+    });
+
+    history = Array.isArray(data.history)
+      ? data.history
+      : [];
+
+    renderHistory();
+
+  } catch (error) {
+    if (error.message !== "Session expired.") {
+      chat.replaceChildren();
+
+      addMessage(
+        "Could not load chat: " + error.message,
+        "assistant"
+      );
+    }
+  }
+}
+
+// ================================================
+// NEW CHAT
+// ================================================
+
+async function newChat() {
+  if (busy) return;
+
+  chatId = makeId();
+  history = [];
+
+  chatList.unshift({
+    id: chatId,
+    title: "New Chat",
+    createdAt: Date.now()
+  });
+
+  saveLocalState();
+  renderHistory();
+}
+
+// ================================================
+// LOAD APP
+// ================================================
+
+async function startNOVA() {
+  loadLocalState();
+
+  const previousId =
+    localStorage.getItem(CURRENT_CHAT_KEY);
+
+  if (
+    previousId &&
+    chatList.some(item => item.id === previousId)
+  ) {
+    await openChat(previousId);
+  } else {
+    await newChat();
+  }
+}
+
+// ================================================
+// SEND MESSAGE
+// ================================================
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+
+  if (busy) return;
+
+  const message = input.value.trim();
+
+  if (!message) return;
+
+  if (!getToken()) {
+    showLogin("Please log in first.");
+    return;
+  }
+
+  if (!chatId) {
+    await newChat();
+  }
+
+  busy = true;
+
+  const sendButton =
+    form.querySelector('button[type="submit"]');
+
+  sendButton.disabled = true;
+
+  addMessage(message, "user");
+
+  input.value = "";
+
+  const loading =
+    addMessage("NOVA is thinking...", "assistant");
+
+  try {
+    const data = await backend({
+      action: "send",
+      chatId,
+      message
+    });
+
+    loading.textContent =
+      data.reply || "Empty reply received.";
+
+    history.push(
+      {
+        role: "user",
+        content: message
+      },
+      {
+        role: "assistant",
+        content: data.reply
+      }
+    );
+
+    history = history.slice(-100);
+
+    const current = chatList.find(
+      item => item.id === chatId
+    );
+
+    if (current && current.title === "New Chat") {
+      current.title = message.slice(0, 40);
+    }
+
+    saveLocalState();
+
+  } catch (error) {
+    loading.textContent = "Error: " + error.message;
+  } finally {
+    busy = false;
+    sendButton.disabled = false;
+    input.focus();
+  }
+});
+
+// ================================================
+// LOGOUT
+// ================================================
+
+logoutButton.addEventListener("click", () => {
+  if (busy) return;
+
+  localStorage.removeItem(TOKEN_KEY);
+
+  chatId = "";
+  history = [];
+
+  chat.replaceChildren();
+
+  showLogin("You have logged out.");
+});
+
+// ================================================
+// BUTTONS
+// ================================================
+
+newChatButton.addEventListener("click", newChat);
+
+// ================================================
+// INITIALIZATION
+// ================================================
+
+function initializeNOVA() {
+  if (!getToken()) {
+    showLogin();
+    return;
+  }
+
+  showApp();
+  startNOVA();
+}
+
+initializeNOVA();
+
+</script>
 
 </body>
 </html>
