@@ -27,7 +27,42 @@ function empty(){ $('welcome').classList.remove('hidden');$('messages').classLis
 function addMessage(role,text){$('welcome').classList.add('hidden');$('messages').classList.remove('hidden');const wrap=document.createElement('article');wrap.className='message '+role;const av=document.createElement('div');av.className='avatar';av.textContent=role==='user'?'Y':'N';const body=document.createElement('div');body.className='message-body';const name=document.createElement('div');name.className='message-role';name.textContent=role==='user'?'You':'NOVA';const content=document.createElement('div');content.className='message-text';content.textContent=text;body.append(name,content);wrap.append(av,body);$('messages').append(wrap);return content}
 function scrollBottom(){requestAnimationFrame(()=>$('content').scrollTo({top:$('content').scrollHeight,behavior:'smooth'}))}
 function newChat(){if(busy)return;current=makeId();localStorage.setItem(K.current,current);chats.unshift({id:current,title:'New chat',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});saveList();renderList();empty();closeSidebar();$('input').focus()}
-async function openChat(id){if(busy)return;current=id;localStorage.setItem(K.current,current);renderList();closeSidebar();empty();$('status').textContent='Loading conversation…';try{const data=await api({action:'load',chatId:id});$('welcome').classList.add('hidden');$('messages').classList.remove('hidden');for(const m of data.history||[])addMessage(m.role,m.content);$('status').textContent='Personal AI workspace';scrollBottom()}catch(e){$('status').textContent=e.message}}
+
+async function openChat(id) {
+    if (busy) return;
+
+    current = id;
+    localStorage.setItem(K.current, current);
+    renderList();
+    closeSidebar();
+    empty();
+
+    $('status').textContent = 'Loading conversation…';
+
+    try {
+        const data = await api({ action: 'load', chatId: id });
+        const history = data.history || [];
+
+        if (history.length > 0) {
+            $('welcome').classList.add('hidden');
+            $('messages').classList.remove('hidden');
+
+            for (const m of history) {
+                addMessage(m.role, m.content);
+            }
+        } else {
+            empty();
+        }
+
+        $('status').textContent = 'Personal AI workspace';
+        scrollBottom();
+
+    } catch (e) {
+        empty();
+        $('status').textContent = e.message;
+    }
+}
+
 function closeSidebar(){$('sidebar').classList.remove('open');$('backdrop').classList.remove('show')}
 function updateTitle(message){const c=chats.find(x=>x.id===current);if(!c)return;if(c.title==='New chat'){c.title=message.trim().replace(/\s+/g,' ').slice(0,42)||'New chat'}c.updatedAt=new Date().toISOString();saveList();renderList()}
 function setBusy(v){busy=v;$('send').classList.toggle('hidden',v);$('stop').classList.toggle('hidden',!v);$('send').disabled=v;$('input').disabled=false}
