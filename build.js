@@ -1,73 +1,219 @@
 (() => {
   'use strict';
-  const API = (window.NOVA_BUILD_API || 'https://REPLACE_WITH_NOVA_BUILD_WORKER.workers.dev').replace(/\/$/, '');
+  if (window.__NOVA_BUILD_V2__) return;
+  window.__NOVA_BUILD_V2__ = true;
+
+  const API = String(window.NOVA_BUILD_API || 'YOUR_BUILD_WORKER_URL').replace(/\/$/, '');
   const TOKEN_KEY = 'nova_owner_session';
-  const $ = id => document.getElementById(id);
-  if (!document.getElementById('nova-build-launch')) {
-    const topbar = document.querySelector('.topbar');
-    if (!topbar) return;
-    const launch = document.createElement('button'); launch.id = 'nova-build-launch'; launch.textContent = 'BUILD'; launch.type = 'button';
-    topbar.appendChild(launch);
-    const panel = document.createElement('section'); panel.id = 'nova-build-panel'; panel.innerHTML = `
-      <header><h2>NOVA / BUILD</h2><button id="nova-build-close" aria-label="Close">×</button></header>
-      <div id="nova-build-body">
-        <p style="color:#aaa;margin-top:0">Describe the engineering task. NOVA will inspect the project context you provide and prepare a plan for approval.</p>
-        <label for="nb-project">Project name</label><input id="nb-project" maxlength="100" placeholder="My project" value="My project">
-        <label for="nb-task">What should NOVA build?</label><textarea id="nb-task" maxlength="5000" placeholder="Example: Add a responsive settings page with theme controls..."></textarea>
-        <label for="nb-context">Project context (optional)</label><textarea id="nb-context" style="min-height:75px" maxlength="8000" placeholder="Describe the stack, important files, constraints, or paste a short project tree."></textarea>
-        <div id="nova-build-actions"><button class="primary" id="nb-plan">Create plan</button><button id="nb-refresh" type="button">Refresh task</button></div>
-        <div id="nova-build-state">Backend connection is not checked yet.</div>
-        <div id="nova-build-result" hidden></div>
-        <p id="nova-build-note">Nothing is edited when a plan is created. Changes begin only after you approve the plan and the local agent is connected.</p>
-      </div>`;
-    document.body.appendChild(panel);
-    launch.addEventListener('click', () => panel.classList.add('open'));
-    $('nova-build-close').addEventListener('click', () => panel.classList.remove('open'));
-    let activeTask = null;
-    async function request(route, options = {}) {
-      const token = localStorage.getItem(TOKEN_KEY);
-      if (!token) throw new Error('Sign in to NOVA before opening BUILD.');
-      const response = await fetch(API + route, { ...options, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(options.headers || {}) } });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
-      return data;
-    }
-    function state(message, error = false) { $('nova-build-state').textContent = message; $('nova-build-state').className = error ? 'nb-error' : ''; }
-    function showPlan(task) {
-      activeTask = task; const box = $('nova-build-result'); box.hidden = false; box.replaceChildren();
-      const h = document.createElement('h3'); h.textContent = task.plan.summary || 'Proposed plan'; box.append(h);
-      const ol = document.createElement('ol'); (task.plan.steps || []).forEach(step => { const li = document.createElement('li'); li.textContent = step; ol.append(li); }); box.append(ol);
-      if (task.plan.files_likely?.length) { const p = document.createElement('p'); p.textContent = 'Likely files: ' + task.plan.files_likely.join(', '); box.append(p); }
-      if (task.plan.risks?.length) { const p = document.createElement('p'); p.textContent = 'Risks / assumptions: ' + task.plan.risks.join(' · '); box.append(p); }
-      const actions = document.createElement('div'); actions.id = 'nova-build-actions';
-      const approve = document.createElement('button'); approve.className = 'primary'; approve.textContent = 'Approve plan'; approve.onclick = approveTask;
-      const reject = document.createElement('button'); reject.textContent = 'Reject'; reject.onclick = rejectTask;
-      actions.append(approve, reject); box.append(actions);
-      state(`Plan ready · ${task.plan.model || 'OpenRouter model'} · awaiting your approval`);
-    }
-    async function planTask() {
-      const task = $('nb-task').value.trim(); if (!task) { state('Describe the task first.', true); return; }
-      $('nb-plan').disabled = true; state('Planning…');
-      try { const data = await request('/api/plan', { method: 'POST', body: JSON.stringify({ task, project: $('nb-project').value.trim() || 'My project', context: $('nb-context').value }) }); showPlan(data.task); }
-      catch (e) { state(e.message, true); }
-      finally { $('nb-plan').disabled = false; }
-    }
-    async function approveTask() {
-      if (!activeTask) return; state('Approving…');
-      try { const data = await request('/api/approve', { method: 'POST', body: JSON.stringify({ taskId: activeTask.id }) }); activeTask = data.task; state('Approved. The local agent will claim this task when connected.'); $('nova-build-result').querySelectorAll('button').forEach(b => b.disabled = true); }
-      catch (e) { state(e.message, true); }
-    }
-    async function rejectTask() {
-      if (!activeTask) return;
-      try { await request('/api/reject', { method: 'POST', body: JSON.stringify({ taskId: activeTask.id }) }); state('Plan rejected. No files were changed.'); $('nova-build-result').querySelectorAll('button').forEach(b => b.disabled = true); }
-      catch (e) { state(e.message, true); }
-    }
-    async function refreshTask() {
-      if (!activeTask) { state('Create a plan first.'); return; }
-      try { const data = await request('/api/task/' + encodeURIComponent(activeTask.id)); activeTask = data.task; state(`Task status: ${activeTask.status}${activeTask.report ? '\n' + activeTask.report : ''}`); }
-      catch (e) { state(e.message, true); }
-    }
-    $('nb-plan').addEventListener('click', planTask); $('nb-refresh').addEventListener('click', refreshTask);
-    request('/health', { headers: {} }).then(() => state('BUILD backend reachable.')).catch(() => state('Backend not reachable yet. Check the BUILD Worker URL and deployment.', true));
+  const STORE_KEY = 'nova_build_sessions_v2';
+  const ACTIVE_KEY = 'nova_build_active_v2';
+  const $ = (id, root = document) => root.getElementById(id);
+  const esc = value => String(value ?? '');
+  let sessions = readSessions();
+  let activeId = localStorage.getItem(ACTIVE_KEY) || '';
+  let activeTask = null;
+  let busy = false;
+  let pollTimer = null;
+
+  function readSessions() {
+    try { const value = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); return Array.isArray(value) ? value : []; }
+    catch { return []; }
   }
+  function persist() {
+    localStorage.setItem(STORE_KEY, JSON.stringify(sessions.slice(0, 40)));
+    if (activeId) localStorage.setItem(ACTIVE_KEY, activeId);
+  }
+  function makeId() { return 'build_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9); }
+  function current() { return sessions.find(s => s.id === activeId) || null; }
+  function addSession() {
+    const session = { id: makeId(), title: 'New task', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [], taskId: null, taskStatus: null, taskText: '' };
+    sessions.unshift(session); activeId = session.id; activeTask = null; persist(); renderAll(); $('nb-message')?.focus(); return session;
+  }
+  function apiHeaders() {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) throw new Error('Your NOVA session has expired. Sign in again.');
+    return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+  }
+  async function request(route, options = {}) {
+    if (!API || API === 'YOUR_BUILD_WORKER_URL') throw new Error('BUILD Worker URL is not configured in index.html.');
+    const response = await fetch(API + route, { ...options, headers: { ...apiHeaders(), ...(options.headers || {}) } });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) throw new Error('Authentication failed. Sign out of NOVA and sign in again.');
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    return data;
+  }
+  function pushMessage(role, text, extra = {}) {
+    const s = current(); if (!s) return null;
+    const message = { id: makeId(), role, text: esc(text), time: new Date().toISOString(), ...extra };
+    s.messages.push(message); s.updatedAt = message.time;
+    if (role === 'user' && s.title === 'New task') s.title = esc(text).replace(/\s+/g, ' ').slice(0, 48);
+    persist(); renderMessages(); renderSessions(); scrollBottom(); return message;
+  }
+  function node(tag, className, text) {
+    const el = document.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el;
+  }
+  function addPlanCard(message, data) {
+    const card = node('section', 'nb-plan-card');
+    card.append(node('div', 'nb-card-kicker', 'PROPOSED PLAN'));
+    card.append(node('h3', '', data.summary || 'Implementation plan'));
+    const list = node('ol', 'nb-plan-steps');
+    (data.steps || []).forEach(step => list.append(node('li', '', step)));
+    card.append(list);
+    if (data.files_likely?.length) {
+      const files = node('div', 'nb-plan-meta'); files.append(node('strong', '', 'Likely files'));
+      files.append(node('p', '', data.files_likely.join(' · '))); card.append(files);
+    }
+    if (data.risks?.length) {
+      const risks = node('div', 'nb-plan-meta nb-plan-risks'); risks.append(node('strong', '', 'Assumptions & risks'));
+      risks.append(node('p', '', data.risks.join(' · '))); card.append(risks);
+    }
+    const actions = node('div', 'nb-card-actions');
+    if (message.status === 'awaiting_approval') {
+      const approve = node('button', 'nb-primary', 'Approve plan'); approve.type = 'button'; approve.addEventListener('click', () => approvePlan(message));
+      const revise = node('button', 'nb-secondary', 'Request changes'); revise.type = 'button'; revise.addEventListener('click', async () => { await rejectPlan(message); $('nb-message').value = 'Revise the proposed plan: '; $('nb-message').focus(); });
+      actions.append(approve, revise);
+    } else {
+      actions.append(node('span', 'nb-status-chip', statusLabel(message.status || 'awaiting_approval')));
+    }
+    card.append(actions); return card;
+  }
+  function statusLabel(status) {
+    return ({ awaiting_approval: 'Awaiting approval', approved: 'Approved · waiting for agent', running: 'Agent working', completed: 'Completed', paused: 'Paused · approval needed', rejected: 'Plan rejected' })[status] || status;
+  }
+  function renderMessages() {
+    const box = $('nb-messages'); if (!box) return;
+    box.replaceChildren(); const s = current();
+    if (!s || !s.messages.length) {
+      const welcome = node('div', 'nb-welcome');
+      welcome.append(node('div', 'nb-eyebrow', 'NOVA / BUILD'));
+      welcome.append(node('h1', '', 'What are we building?'));
+      welcome.append(node('p', '', 'Describe the task. NOVA will inspect the context you provide, prepare a plan, and wait for your approval.'));
+      const suggestions = node('div', 'nb-suggestions');
+      ['Inspect this project and explain its architecture.','Find and fix the issue I describe.','Add a feature to the existing project.'].forEach(label => {
+        const b = node('button', 'nb-suggestion', label); b.type = 'button'; b.addEventListener('click', () => { $('nb-message').value = label; $('nb-message').focus(); }); suggestions.append(b);
+      });
+      welcome.append(suggestions); box.append(welcome); return;
+    }
+    s.messages.forEach(message => {
+      const article = node('article', `nb-message nb-${message.role}`);
+      const avatar = node('div', 'nb-avatar', message.role === 'user' ? 'Y' : 'N');
+      const body = node('div', 'nb-message-body');
+      body.append(node('div', 'nb-message-author', message.role === 'user' ? 'You' : 'NOVA'));
+      if (message.kind === 'plan') body.append(addPlanCard(message, message.plan || {}));
+      else {
+        const text = node('div', 'nb-message-text', message.text); body.append(text);
+      }
+      if (message.kind === 'activity') {
+        const activity = node('div', 'nb-activity'); activity.append(node('span', 'nb-pulse')); activity.append(node('span', '', message.text)); body.append(activity);
+      }
+      article.append(avatar, body); box.append(article);
+    });
+    scrollBottom();
+  }
+  function renderSessions() {
+    const list = $('nb-session-list'); if (!list) return; list.replaceChildren();
+    sessions.forEach(s => {
+      const b = node('button', 'nb-session' + (s.id === activeId ? ' active' : ''), s.title || 'New task'); b.type = 'button';
+      b.addEventListener('click', () => { activeId = s.id; activeTask = null; persist(); renderAll(); closeDrawer(); if (s.taskId) refreshTask(false); }); list.append(b);
+    });
+  }
+  function renderAll() { renderSessions(); renderMessages(); const s = current(); $('nb-project-label').textContent = s?.title && s.title !== 'New task' ? s.title : 'New session'; }
+  function scrollBottom() { const box = $('nb-chat-scroll'); if (box) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; }); }
+  function setBusy(value, label) { busy = value; $('nb-send').disabled = value; $('nb-message').disabled = value; $('nb-send').textContent = value ? 'Working…' : '↑'; $('nb-build-status').textContent = label || (value ? 'NOVA is thinking' : 'Ready'); }
+  function setOpen(value) { $('nova-build-workspace').classList.toggle('open', value); document.body.classList.toggle('nb-build-open', value); if (value) { renderAll(); $('nb-message').focus({ preventScroll: true }); } else stopPolling(); }
+  function closeDrawer() { $('nb-build-sidebar').classList.remove('drawer-open'); $('nb-drawer-backdrop').classList.remove('show'); }
+  async function sendMessage() {
+    if (busy) return;
+    const text = $('nb-message').value.trim(); if (!text) return;
+    if (!current()) addSession();
+    const s = current(); $('nb-message').value = ''; resizeComposer();
+    pushMessage('user', text);
+    const pending = s.messages.some(m => m.kind === 'plan' && m.status === 'awaiting_approval');
+    const active = s.taskStatus === 'approved' || s.taskStatus === 'running';
+    if (pending) {
+      setBusy(false, 'Plan awaiting approval');
+      pushMessage('assistant', 'There is already a plan waiting for your approval. Approve it, reject it, or use “Request changes” before starting another plan.');
+      return;
+    }
+    if (active) {
+      setBusy(false, 'Agent is working');
+      pushMessage('assistant', 'The agent is still working on the approved task. I have kept your message in this session. Wait for the current task to finish before starting another task.');
+      return;
+    }
+    await createPlan(text, s);
+  }
+  async function createPlan(text, s) {
+    setBusy(true, 'Preparing an implementation plan…');
+    pushMessage('assistant', 'I’ll prepare a scoped plan first. No project files will be changed at this stage.');
+    try {
+      const data = await request('/api/plan', { method: 'POST', body: JSON.stringify({ task: text, project: s.title || 'NOVA project', context: 'The user is working in NOVA BUILD. No repository files have been inspected by this web interface. Do not assume a framework or file tree. Ask the connected local agent to inspect the selected workspace after approval. Mobile-first workflow.' }) });
+      s.taskId = data.task.id; s.taskStatus = data.task.status; s.taskText = text;
+      s.messages.push({ id: makeId(), role: 'assistant', kind: 'plan', plan: data.task.plan, status: data.task.status, taskId: data.task.id, time: new Date().toISOString() });
+      persist(); renderAll(); setBusy(false, 'Plan ready · awaiting your approval');
+    } catch (error) { setBusy(false, 'Could not prepare plan'); pushMessage('assistant', `I couldn't prepare the plan: ${error.message}`); }
+  }
+  async function approvePlan(message) {
+    if (busy || !message.taskId) return;
+    setBusy(true, 'Approving the plan…');
+    try {
+      const data = await request('/api/approve', { method: 'POST', body: JSON.stringify({ taskId: message.taskId }) });
+      message.status = data.task.status; const s = current(); s.taskStatus = data.task.status; persist(); renderMessages();
+      pushMessage('assistant', 'Plan approved. I’m waiting for your connected NOVA BUILD agent to claim the task. Once connected, it can inspect and modify files only within the approved scope.');
+      setBusy(false, 'Approved · waiting for local agent'); startPolling();
+    } catch (error) { setBusy(false, 'Approval failed'); pushMessage('assistant', `I couldn't approve this plan: ${error.message}`); }
+  }
+  async function rejectPlan(message) {
+    try { await request('/api/reject', { method: 'POST', body: JSON.stringify({ taskId: message.taskId }) }); message.status = 'rejected'; const s = current(); s.taskStatus = 'rejected'; persist(); renderMessages(); }
+    catch (error) { pushMessage('assistant', `I couldn't reject the plan: ${error.message}`); }
+  }
+  async function refreshTask(announce = true) {
+    const s = current(); if (!s?.taskId) return;
+    try {
+      const data = await request('/api/task/' + encodeURIComponent(s.taskId)); const task = data.task; const previous = s.taskStatus; s.taskStatus = task.status;
+      s.messages.forEach(m => { if (m.kind === 'plan' && m.taskId === task.id) m.status = task.status; });
+      if (task.report && !s.messages.some(m => m.kind === 'report' && m.taskId === task.id)) s.messages.push({ id: makeId(), role: 'assistant', kind: 'report', text: task.report, taskId: task.id, time: new Date().toISOString() });
+      if (task.status === 'running' && previous !== 'running') s.messages.push({ id: makeId(), role: 'assistant', kind: 'activity', text: 'Agent connected. Executing the approved task inside the selected workspace.' });
+      if (['completed', 'paused'].includes(task.status) && previous !== task.status) s.messages.push({ id: makeId(), role: 'assistant', text: task.status === 'completed' ? 'The agent reports that the task is complete. Review its report and inspect the project changes.' : 'The agent paused because the next action needs a new approval or falls outside the approved scope.' });
+      persist(); renderAll();
+      if (announce) $('nb-build-status').textContent = statusLabel(task.status);
+      if (['completed', 'paused', 'rejected'].includes(task.status)) stopPolling();
+      return task.status;
+    } catch (error) { if (announce) $('nb-build-status').textContent = error.message; }
+  }
+  function startPolling() { stopPolling(); refreshTask(); pollTimer = setInterval(() => refreshTask(), 5000); }
+  function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
+  function resizeComposer() { const el = $('nb-message'); el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 150) + 'px'; }
+  async function checkHealth() {
+    try { const r = await fetch(API + '/health'); if (!r.ok) throw new Error(); $('nb-build-status').textContent = 'BUILD connected'; }
+    catch { $('nb-build-status').textContent = API === 'YOUR_BUILD_WORKER_URL' ? 'Configure BUILD Worker URL' : 'BUILD backend unavailable'; }
+  }
+  function mount() {
+    if ($('nova-build-launch')) return;
+    const topbar = document.querySelector('.topbar'); if (!topbar) return;
+    const launch = node('button', 'nb-launch', 'BUILD'); launch.id = 'nova-build-launch'; launch.type = 'button'; topbar.append(launch);
+    const workspace = node('section', 'nb-workspace'); workspace.id = 'nova-build-workspace';
+    workspace.innerHTML = `
+      <aside class="nb-sidebar" id="nb-build-sidebar">
+        <div class="nb-side-head"><div class="nb-brand"><span class="nb-brand-mark"></span><span>NOVA <i>/ BUILD</i></span></div><button class="nb-icon-btn" id="nb-side-close" aria-label="Close sidebar">×</button></div>
+        <button class="nb-new-session" id="nb-new-session"><span>＋</span> New task</button>
+        <div class="nb-side-label">SESSIONS</div><div class="nb-session-list" id="nb-session-list"></div>
+        <div class="nb-side-foot">Personal coding workspace<br><span>Agent permissions enabled</span></div>
+      </aside>
+      <div class="nb-drawer-backdrop" id="nb-drawer-backdrop"></div>
+      <main class="nb-main">
+        <header class="nb-topbar"><div class="nb-top-left"><button class="nb-icon-btn nb-mobile-only" id="nb-menu" aria-label="Open sessions">☰</button><div><div class="nb-project-label" id="nb-project-label">New session</div><div class="nb-top-sub" id="nb-build-status">Ready</div></div></div><div class="nb-top-actions"><button class="nb-icon-btn" id="nb-new-top" aria-label="New task">＋</button><button class="nb-icon-btn" id="nb-build-close" aria-label="Close BUILD">×</button></div></header>
+        <section class="nb-chat-scroll" id="nb-chat-scroll"><div class="nb-messages" id="nb-messages"></div></section>
+        <footer class="nb-composer-wrap"><div class="nb-composer"><textarea id="nb-message" rows="1" maxlength="5000" placeholder="Describe what you want NOVA to build…"></textarea><div class="nb-composer-bottom"><div class="nb-composer-hint"><span class="nb-context-dot"></span> Plan first · Changes only after approval</div><button class="nb-send" id="nb-send" aria-label="Send message">↑</button></div></div><div class="nb-composer-foot">NOVA can make changes only within the approved task scope.</div></footer>
+      </main>`;
+    document.body.append(workspace);
+    launch.addEventListener('click', () => { setOpen(true); checkHealth(); const s = current(); if (!s) addSession(); else if (s.taskId && ['approved','running'].includes(s.taskStatus)) startPolling(); });
+    $('nb-build-close').addEventListener('click', () => setOpen(false));
+    $('nb-side-close').addEventListener('click', closeDrawer); $('nb-menu').addEventListener('click', () => { $('nb-build-sidebar').classList.add('drawer-open'); $('nb-drawer-backdrop').classList.add('show'); });
+    $('nb-drawer-backdrop').addEventListener('click', closeDrawer);
+    $('nb-new-session').addEventListener('click', addSession); $('nb-new-top').addEventListener('click', addSession);
+    $('nb-send').addEventListener('click', sendMessage); $('nb-message').addEventListener('input', resizeComposer);
+    $('nb-message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } });
+    if (!current()) addSession(); else renderAll();
+  }
+  mount();
 })();
